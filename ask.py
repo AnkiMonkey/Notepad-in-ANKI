@@ -403,6 +403,17 @@ def set_answer(h):
         ui["answer"].setHtml(f"<div style='color:#eee; font-size:13px'>{h}</div>")
 
 
+def clear_ask() -> None:
+    """🗑 Delete: empty the question box, the status line and the answer."""
+    if ui["box"] is not None:
+        ui["box"].clear()
+    set_status("")
+    if ui["answer"] is not None:
+        ui["answer"].clear()
+    if mw.web:
+        mw.web.setFocus()
+
+
 def reload_combo(select: str | None = None):
     c = ui["combo"]
     if c is None:
@@ -459,11 +470,19 @@ def build(lay) -> None:
     box.setStyleSheet("background:#333; color:#eee; padding:4px;")
     lay.addWidget(box)
 
+    brow = QHBoxLayout()
     btn = QPushButton("Ask")
     btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     btn.setStyleSheet(f"QPushButton{{background:{BG}; color:{GREEN}; border:1px solid {GREEN}; border-radius:6px; padding:4px;}}")
     btn.clicked.connect(lambda: ask(box.text()))
-    lay.addWidget(btn)
+    brow.addWidget(btn, 1)
+    delete = QPushButton("🗑 Delete")
+    delete.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    delete.setToolTip("Delete the question and the answer")
+    delete.setStyleSheet(f"QPushButton{{background:{BG}; color:{RED}; border:1px solid {RED}; border-radius:6px; padding:4px;}}")
+    delete.clicked.connect(clear_ask)
+    brow.addWidget(delete)
+    lay.addLayout(brow)
 
     status = QLabel("")
     status.setWordWrap(True)

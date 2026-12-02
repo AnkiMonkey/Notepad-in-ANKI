@@ -97,6 +97,7 @@ napr. caput femoris
 
 * Adjectives are shown as **jednovýchodové / dvojvýchodové / trojvýchodové** with all three forms. The example is always a full term with a noun.
 * **Prompts** are plain TXT: `user_files/prompts/`, or any TXT on your PC (*Settings → Add TXT…*). **✎ TXT** edits the selected one right away.
+* **🗑 Delete** (next to *Ask*) empties the question and the answer when you don't need them anymore.
 * Placeholders: `{question}`, `{context}` (matching notes from your collection). A first line `@json` = dictionary layout.
 
 ### How it talks to Claude (no API key)
