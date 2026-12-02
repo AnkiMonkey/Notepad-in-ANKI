@@ -62,6 +62,7 @@ Panel on the right of the reviewer.
 | `Alt+S` | settings window (every option explained) |
 
 * **Templates:** `user_files/templates/`. The file name is the tag or deck with `::` replaced by `__`, e.g. `Anatomy__scapula.txt`. Tag rules (e.g. `Kosti → kosti_notes.txt`) go in Settings.
+* **Templates on all PCs:** every template is also kept in the collection media as `_dn_<name>.txt` and tag rules in the collection settings, so they travel with the normal Anki sync. A template changed on one PC only is copied to the other PCs. If two PCs changed it differently, nothing is overwritten: choose **Tools → Deep Notes: templates – This PC wins** or **– Sync wins**, then Sync. Examples (`_…`) and `.bak` files stay local. Deleting a template does not sync.
 * **Check** accepts abbreviations, e.g. **SIAS / SIAI / SIPS / SIPI** for the spinae iliacae. Add more in Settings or in `user_files/abbreviations.txt`.
 * Typing in the panel never triggers Anki keys (Enter, Space, 1–4).
 

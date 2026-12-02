@@ -175,6 +175,9 @@ def cfg() -> dict:
     user = get_section("deep_notes")
     merged = dict(DEFAULTS)
     merged.update(user)
+    synced = _synced_rules()
+    if synced is not None:
+        merged["tag_rules"] = synced
     for key, mapping in OLD_SHORTCUTS.items():
         if merged.get(key) in mapping:
             merged[key] = mapping[merged[key]]
@@ -185,6 +188,175 @@ def save_cfg(**changes) -> None:
     conf = cfg()
     conf.update(changes)
     write_section("deep_notes", conf)
+    if "tag_rules" in changes:
+        _push_rules(changes["tag_rules"])
+
+
+# ---------------------------------------------- sync between PCs (AnkiWeb)
+# Add-on files never sync. So templates are mirrored into collection.media as
+# "_dn_<name>.txt" (the "_" keeps them safe from Check Media) and the tag rules
+# are stored in the collection config. Both travel with the normal Anki sync.
+
+RULES_KEY = "ankimonkey_dn_tag_rules"
+MEDIA_PREFIX = "_dn_"
+
+
+def _synced_rules():
+    try:
+        if mw.col:
+            val = mw.col.get_config(RULES_KEY, None)
+            if isinstance(val, list):
+                return val
+    except Exception:
+        pass
+    return None
+
+
+def _push_rules(rules) -> None:
+    try:
+        if mw.col:
+            mw.col.set_config(RULES_KEY, list(rules or []))
+    except Exception:
+        pass
+
+
+def _media_dir():
+    try:
+        return mw.col.media.dir() if mw.col else None
+    except Exception:
+        return None
+
+
+def _same(a: str, b: str) -> bool:
+    try:
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            return fa.read() == fb.read()
+    except OSError:
+        return False
+
+
+def _copy(src: str, dst: str) -> None:
+    # plain copy on purpose: the new file gets a fresh mtime, so Anki sees it as changed
+    with open(src, "rb") as fs, open(dst, "wb") as fd:
+        fd.write(fs.read())
+
+
+def push_template(path: str) -> None:
+    """Copy one template from the folder into collection.media (after Alt+W)."""
+    media = _media_dir()
+    if not media or not path or not os.path.isfile(path):
+        return
+    name = os.path.basename(path)
+    if not name.lower().endswith(".txt") or os.path.dirname(os.path.abspath(path)) != os.path.abspath(template_dir()):
+        return
+    dst = os.path.join(media, MEDIA_PREFIX + name)
+    if not (os.path.isfile(dst) and _same(path, dst)):
+        try:
+            _copy(path, dst)
+        except OSError:
+            pass
+
+
+def _hash(path: str):
+    import hashlib
+    try:
+        with open(path, "rb") as fh:
+            return hashlib.sha1(fh.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def _state_path() -> str:
+    return os.path.join(ADDON_DIR, "user_files", "template_sync.json")
+
+
+def _load_state() -> dict:
+    try:
+        with open(_state_path(), encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+def _save_state(st: dict) -> None:
+    try:
+        with open(_state_path(), "w", encoding="utf-8") as fh:
+            json.dump(st, fh, indent=1)
+    except OSError:
+        pass
+
+
+def sync_templates(force: str = "") -> int:
+    """Two-way mirror template folder <-> collection.media.
+
+    Uses the content hash from the last sync (user_files/template_sync.json), not file dates
+    (a file downloaded by Anki sync always looks new).
+      only this PC changed -> pushed to media     only media changed -> pulled here
+      both changed differently -> CONFLICT: nothing is overwritten, you choose in
+      Tools > Deep Notes: "This PC wins" (force="local") or "Sync wins" (force="remote").
+    Files starting with "_" (examples) and .bak files stay local.
+    """
+    media = _media_dir()
+    folder = template_dir()
+    if not media:
+        return 0
+    os.makedirs(folder, exist_ok=True)
+    names = set()
+    for n in os.listdir(folder):
+        if n.lower().endswith(".txt") and not n.startswith("_"):
+            names.add(n)
+    for n in os.listdir(media):
+        if n.startswith(MEDIA_PREFIX) and n.lower().endswith(".txt"):
+            names.add(n[len(MEDIA_PREFIX):])
+    st = _load_state()
+    copied, conflicts = 0, []
+    for n in sorted(names):
+        local = os.path.join(folder, n)
+        remote = os.path.join(media, MEDIA_PREFIX + n)
+        hl, hr, last = _hash(local), _hash(remote), st.get(n)
+        try:
+            if hl == hr:
+                pass
+            elif hr is None or (force == "local" and hl):
+                _copy(local, remote); copied += 1
+            elif hl is None or force == "remote":
+                _copy(remote, local); copied += 1
+            elif hr == last:          # only this PC changed
+                _copy(local, remote); copied += 1
+            elif hl == last:          # only the other PC changed
+                _copy(remote, local); copied += 1
+            else:
+                conflicts.append(n)
+                continue
+            st[n] = _hash(local)
+        except OSError:
+            continue
+    _save_state(st)
+    if conflicts:
+        tooltip("Deep Notes: templates differ between PCs: " + ", ".join(conflicts)
+                + "<br>Tools → Deep Notes → <b>This PC wins</b> or <b>Sync wins</b>", period=8000)
+    return copied
+
+
+def resolve_templates(which: str) -> None:
+    rules_txt = ""
+    if which == "local":
+        local = get_section("deep_notes").get("tag_rules")
+        if local is not None:
+            _push_rules(local)
+            rules_txt = " + tag rules"
+    else:
+        synced = _synced_rules()
+        if synced is not None:
+            conf = get_section("deep_notes")
+            conf["tag_rules"] = synced
+            write_section("deep_notes", conf)
+            rules_txt = " + tag rules"
+    n = sync_templates(force=which)
+    if mw.state == "review" and mw.reviewer.card and state["dock"]:
+        load_for_card(mw.reviewer.card)
+    msg = "this PC → sync" if which == "local" else "sync → this PC"
+    tooltip(f"Deep Notes: {n} template(s) copied {msg}{rules_txt}. Now press Sync.", period=6000)
 
 
 # -------------------------------------------------------------- templates
@@ -1215,8 +1387,9 @@ def save_template() -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(content)
     state["template_path"] = path
+    push_template(path)
     set_source(os.path.basename(path))
-    tooltip(f"Deep Notes: saved to {os.path.basename(path)}")
+    tooltip(f"Deep Notes: saved to {os.path.basename(path)} (syncs with Anki sync)")
 
 
 # ------------------------------------------------- keyboard-safe widgets
@@ -1605,6 +1778,12 @@ def add_menu() -> None:
     act = QAction("Deep Notes: collapse / expand panel", mw)
     act.triggered.connect(lambda: (create_dock(), state["dock"].show(), toggle_collapse()))
     mw.form.menuTools.addAction(act)
+    a1 = QAction("Deep Notes: templates – This PC wins (send to sync)", mw)
+    a1.triggered.connect(lambda: resolve_templates("local"))
+    mw.form.menuTools.addAction(a1)
+    a2 = QAction("Deep Notes: templates – Sync wins (overwrite this PC)", mw)
+    a2.triggered.connect(lambda: resolve_templates("remote"))
+    mw.form.menuTools.addAction(a2)
 
 
 # --------------------------------------------------------------- settings
@@ -1991,7 +2170,21 @@ def restore_zoom() -> None:
         pass
 
 
+def _sync_now(reload_card: bool = False) -> None:
+    try:
+        n = sync_templates()
+        if reload_card and n and mw.state == "review" and mw.reviewer.card and state["dock"]:
+            load_for_card(mw.reviewer.card)
+    except Exception:
+        pass
+
+
+def on_sync_finished() -> None:
+    _sync_now(reload_card=True)
+
+
 def on_profile_open() -> None:
+    _sync_now()
     # Anki sets its own zoom while starting; ours goes on top of it
     QTimer.singleShot(800, restore_zoom)
     QTimer.singleShot(2500, restore_zoom)
@@ -2011,3 +2204,7 @@ gui_hooks.state_did_change.append(on_state_change)
 gui_hooks.profile_will_close.append(on_profile_close)
 gui_hooks.profile_did_open.append(on_profile_open)
 gui_hooks.main_window_did_init.append(add_menu)
+if hasattr(gui_hooks, "sync_will_start"):
+    gui_hooks.sync_will_start.append(lambda: _sync_now())
+if hasattr(gui_hooks, "sync_did_finish"):
+    gui_hooks.sync_did_finish.append(on_sync_finished)
